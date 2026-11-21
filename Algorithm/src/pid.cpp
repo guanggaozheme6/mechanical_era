@@ -57,12 +57,13 @@ void pid_reset(Pid &pid) { pid.integral = 0.0F; }
  * @param pid 控制器实例
  * @param error 当前误差
  * @param dt_s 采样周期（秒）
+ * @param feedforward 前馈量，与 P、I 两项相加后一起参与限幅
  * @return 限幅到 [output_min, output_max] 的输出
  */
-float pid_update(Pid &pid, float error, float dt_s) {
+float pid_update(Pid &pid, float error, float dt_s, float feedforward) {
     const float candidate_integral =
         clamp(pid.integral + error * dt_s, -pid.integral_limit, pid.integral_limit);
-    const float requested = pid.kp * error + pid.ki * candidate_integral;
+    const float requested = pid.kp * error + pid.ki * candidate_integral + feedforward;
     const float output = clamp(requested, pid.output_min, pid.output_max);
     // 只有没饱和才采纳这次积分，避免积分项把输出顶在限幅上退不回来。
     if (requested == output) {

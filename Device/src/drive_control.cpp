@@ -19,6 +19,31 @@ namespace {
 int magnitude(int value) { return value < 0 ? -value : value; }
 
 /**
+ * @brief 四舍五入到整数占空比
+ * @param value 输入值
+ * @return 最近的整数（0.5 远离零）
+ */
+int round_to_int(float value) { return static_cast<int>(value < 0.0F ? value - 0.5F : value + 0.5F); }
+
+// 各轮在混控里的横向符号，下标是 wheel[] 的轮序（左前、右前、左后、右后）。
+constexpr int kStrafeCoefficient[4] = {1, -1, -1, 1};
+
+/**
+ * @brief 编译期校验串扰系数
+ * @details b = tan(θ)，机械偏角不可能超过 ±11°，超了就是填错（多半是把角度当 b 填了）。
+ * @return 配置合法返回 true
+ */
+constexpr bool valid_crosstalk() {
+    for (unsigned i = 0; i < 4; ++i) {
+        if (car_config::kCrosstalkGain[i] < -0.2F || car_config::kCrosstalkGain[i] > 0.2F) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(valid_crosstalk(), "Crosstalk gain is tan(toe), keep it within +/-0.2");
+
+/**
  * @brief 编译期校验轮位与极性配置
  * @details 每个轮位只能出现一次，极性只能是 ±1。
  * @return 配置合法返回 true
@@ -63,7 +88,8 @@ int axis(uint8_t value, bool invert) {
 
 /**
  * @brief 麦轮逆运动学混控
- * @details 归一化到峰值不超过 kMaxDutyPercent，再按轮位映射与极性输出。
+ * @details 先按轮序算理想逆解，再按每轮安装偏角做串扰修正，归一化到峰值不超过
+ *          kMaxDutyPercent，最后按轮位映射与极性输出。
  * @param forward 前进分量
  * @param strafe 向右平移分量
  * @param rotation 顺时针自转分量（差速量，不是角速度）
@@ -78,6 +104,19 @@ DriveCommand mix_drive(int forward, int strafe, int rotation, car_config::Mecanu
     }
     int wheel[4] = {forward + strafe + rotation, forward - strafe - rotation,
                     forward - strafe + rotation, forward + strafe - rotation};
+    // 装歪 θ 的轮子，真实滚动方向是 R(θ)u，横移会在它上面多投影出 b·(strafe − c·forward)
+    // （b = tanθ，c 是该轮的横向符号）。预先把这份加回去，四轮合起来才是要的那个速度；
+    // b 全 0 时不进循环，输出与未加这一项逐位相同。
+    for (unsigned i = 0; i < 4; ++i) {
+        const float gain = car_config::kCrosstalkGain[i];
+        if (gain == 0.0F) {
+            continue;
+        }
+        const unsigned wheel_index = static_cast<unsigned>(car_config::kMotorWheel[i]);
+        const float crosstalk =
+            gain * static_cast<float>(strafe - kStrafeCoefficient[wheel_index] * forward);
+        wheel[wheel_index] += round_to_int(crosstalk);
+    }
     int peak = car_config::kMaxDutyPercent;
     for (int speed : wheel) {
         if (magnitude(speed) > peak) {

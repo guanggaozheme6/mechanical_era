@@ -52,6 +52,8 @@ void pid_reset(Pid &pid);
  * @param pid 控制器实例
  * @param error 当前误差
  * @param dt_s 采样周期（秒）
+ * @param feedforward 前馈量，与 PID 输出相加后一起限幅（默认 0）
  * @return 限幅到 [output_min, output_max] 的输出
+ * @note 前馈放在限幅之前，饱和时本次积分同样不被采纳。
  */
-float pid_update(Pid &pid, float error, float dt_s);
+float pid_update(Pid &pid, float error, float dt_s, float feedforward = 0.0F);

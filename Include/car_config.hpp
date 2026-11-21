@@ -42,6 +42,16 @@ constexpr Wheel kMotorWheel[4] = {Wheel::FrontLeft, Wheel::FrontRight, Wheel::Re
 constexpr int kMotorPolarity[4] = {1, 1, 1, 1};
 
 /**
+ * @brief 每路电机的安装偏角（串扰）系数，下标含义与 kMotorWheel 相同
+ * @details b = tan(θ)，θ 是该轮相对名义朝向的偏转（俯视）。轮子装歪后，横向速度
+ *          会在它的滚动方向上投影出一份纵向分量，混控按 b·(strafe − c·forward) 把这
+ *          份预加回去（c 是该轮的横向符号），四轮目标才是「车体想要的速度」在各自
+ *          真实滚动方向上的投影。
+ *          全 0 = 未标定，行为与不加这一项时相同；|b| ≤ 0.2（约 11°）由 static_assert 卡住。
+ */
+constexpr float kCrosstalkGain[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+
+/**
  * @brief 摇杆满偏时的 PWM 占空比上限（%）
  */
 constexpr int kMaxDutyPercent = 100;

@@ -241,17 +241,19 @@ ARM S1=-19 S2=-51 S3=0 S4=0 xy=(190.0,10.0) tgt=(190.0,10.0) th=(-17.2,43.8) ok=
 否则直接编不过 —— 这是保护，不是麻烦。改完跑 `node sim/verify/struct_limit.js`：
 它会拿 `arm_config.hpp` 的真值重算内半径、弧带厚度与限位余量。
 
-### 7.2 底盘速度闭环（`Device/src/motor.cpp:17-27`）
+### 7.2 底盘速度闭环（`Device/src/motor.cpp:17-38`）
 
 这几个数在 `motor.cpp` 的匿名命名空间顶部，不在 `Include/` 里：
 
 | 项 | 现值 | 含义 / 怎么拿 |
 | --- | --- | --- |
 | `kTicksAtFullSpeed` | 20.0 | 100% 目标对应「每个 10 ms 控制周期的编码器计数」。空载给 100% 跑 1 s，读 `PID4 ticks=` 反算 |
-| `kProportionalGain` | 3.0 | 速度环 Kp（%/tick） |
+| `kTicksFilterAlpha` | 0.4 | 编码器增量的 EMA 系数：1 tick 量化跳变先滤掉再进 PID，噪声不被 Kp 放大 |
+| `kProportionalGain` | 1.5 | 速度环 Kp（%/tick）。满速只有 20 tick，取 3.0 时 1 tick 就是 3% 占空比，偏敏感 |
 | `kIntegralGain` | 8.0 | 速度环 Ki（%/tick/s） |
 | `kIntegralLimit` | 12.5 | 积分限幅（抗饱和），与 Kp/Ki 一起整定 |
 | `kOutputMaxPercent` | 100.0 | PID 输出上限 |
+| `kFeedForwardGain` | 0.005 | 加速度前馈 %/(tick/s)：目标转速差分 × 该增益，满速阶跃约 10% 提前量；不对误差求微分 |
 | `kUpdateMs` / `kMaxDtMs` / `kEncoderStallMs` | 10 / 50 / 300 | 控制周期 / dt 钳位 / 堵转判定窗口 |
 
 ### 7.3 舵机脉宽（`Driver/src/outputs.cpp:48-49`）
@@ -270,6 +272,7 @@ ARM S1=-19 S2=-51 S3=0 S4=0 xy=(190.0,10.0) tgt=(190.0,10.0) th=(-17.2,43.8) ok=
 | --- | --- | --- |
 | `kMecanumLayout` | O | 滚子 O 型；改 X 型会翻平移符号 |
 | `kMotorWheel[4]` / `kMotorPolarity[4]` | 见文件 | 轮位与极性；`mix_drive` 有编译期校验（每个轮位恰好一次、极性 ±1） |
+| `kCrosstalkGain[4]` | 全 0 | 每轮安装偏角 b = tanθ；`mix_drive` 按 `b·(strafe − c·forward)` 抵消装歪引起的串扰，全 0 = 未标定 |
 | `kMaxDutyPercent` | 100 | 摇杆满偏占空比 |
 | `kAxisDeadzone` | 16 | 底盘摇杆死区（原始 0..255 计数） |
 | `kArmDeadzone` | 8 | 机械臂摇杆死区（要更精细） |
