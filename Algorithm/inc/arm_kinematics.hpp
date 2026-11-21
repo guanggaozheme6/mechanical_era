@@ -90,6 +90,34 @@ constexpr float kDegToRad = 0.017453292519943295F;  // 度 → 弧度
 Solution solve_xy(const Model &model, float x_mm, float y_mm);
 
 /**
+ * @brief 指定另一支构型的逆解
+ * @details 与本文件里的 `solve_xy` 是同一套算法，只是把 `elbow_sign` 取反，
+ *          因此拿到的是镜像的那一支（高肘 ↔ 低肘）。给上层做「先用当前这支、
+ *          不可达再换另一支」的双支试解用。
+ * @param model 几何模型
+ * @param x_mm 目标腕点 x（mm）
+ * @param y_mm 目标腕点 y（mm）
+ * @param flip_elbow true = 取与 `elbow_sign` 相反的那一支
+ * @return 逆解结果；语义与 `solve_xy` 完全一致
+ */
+Solution solve_xy_side(const Model &model, float x_mm, float y_mm, bool flip_elbow);
+
+/**
+ * @brief 两支一起给（同一套算法跑两遍，只是 elbow_sign 取反）
+ * @details 给上层按「离当前关节角最近」选支用 —— 这样跨 x=0 或换支时目标不会跳，
+ *          因为选的是关节空间的连续解，而不是按 x 的符号硬指定一支。
+ * @param model 几何模型
+ * @param x_mm 目标腕点 x（mm）
+ * @param y_mm 目标腕点 y（mm）
+ * @return primary = elbow_sign 那一支；mirrored = 镜像那一支
+ */
+struct BothSolutions {
+    Solution primary;
+    Solution mirrored;
+};
+BothSolutions solve_xy_both(const Model &model, float x_mm, float y_mm);
+
+/**
  * @brief 正解
  * @details float 版本给闭环积分用，也是标定核对的唯一手段。
  * @param model 几何模型

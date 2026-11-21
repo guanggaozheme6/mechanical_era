@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
     arm_kinematics::Model model{};
     model.upper_mm = static_cast<float>(std::atof(argv[2]));
     model.fore_mm = static_cast<float>(std::atof(argv[3]));
-    model.shoulder = {90.0F, 0.9F, 7.1F, 172.9F};  // 缺省 = 2026-11-18 的 kGeom 限位
+    model.shoulder = {90.0F, 0.9F, 30.0F, 120.0F};  // 缺省 = kGeom 限位（θ1 两端是策略限位）
     model.elbow = {45.0F, 0.9F, -42.0F, 132.0F};
     model.elbow_sign = std::atoi(argv[4]);
     if (argc >= 13) {

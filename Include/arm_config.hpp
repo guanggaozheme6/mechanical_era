@@ -28,38 +28,48 @@ namespace arm_config {
 /* Exported constants --------------------------------------------------------*/
 
 /**
- * @brief 大臂贴底盘的结构接触角（度）
- * @details 臂按线段、底盘按实体建模（判据本体在 `sim/collide.js`，页面与探针共用）：底盘上表面留
- *          1 mm 余隙，肩轴 14 mm 半径内是底座、不算干涉。大臂上离轴心 r 的点高度是
- *          r·sinθ1，r 一过 14 mm 就必须高于 1 mm ⇒ θ1 ≥ asin(1/14) = 4.096°。
- *          0° 与 180° 都是「大臂躺在底盘上」，两端对称，所以 θ1 的可用段是 [4.10°, 175.90°]。
- * @note 这就是 D-2「结构限位」的取值依据：θ1 的 0°/180° 根本到不了，挡住它的是底盘不是舵机，
- *       所以「两端零余量」这条担心只对 θ2 成立。线模型没有臂厚，实物只会比 4.10° 更靠内。
- * @note 换底座高度 / 臂厚之后只需改这一个数，再跑 node sim/verify/struct_limit.js 重算派生量。
- */
-constexpr float kShoulderContactDeg = 4.10F;
-
-/**
  * @brief 两端各退的安全余量（度）
  * @details 「顶住结构后回退 3°」是 v0.2 起定下的标定约定；这里把它提前写进配置，
  *          重烧固件、换舵机都不会再退回到「一格余量都没有」的老值。
+ * @note 现在只给 θ2 用（舵机自身 180° 行程两端各退 3°）；θ1 两端已改成策略限位 30°/120°。
  * @note 改它之前跑 node sim/verify/struct_limit.js：会重算内半径、弧带厚度与中立位余量。
  */
 constexpr float kStopBackoffDeg = 3.0F;
 
 /**
+ * @brief 大臂两端限位（**策略**约束）
+ * @details 30° ~ 120°：压在胸前一段，不往底盘贴、也不翻到头顶后方。
+ *          percent 范围 = (30−90)/0.9 ~ (120−90)/0.9 = **−66.7% ~ +33.3%**，只用了 100% 行程。
+ * @note percent = 0 仍是 90°（竖直）—— zero_deg 是标定值，不随限位移动。
+ * @note 底盘接触角那套（asin(1/14)=4.10° + 3° 余量）已经删掉：30° 的下限比它保守得多，
+ *       那组常量留着只会误导。结构接触判据本体仍在 sim/collide.js（页面用）。
+ */
+constexpr float kShoulderMinDeg = 30.0F;
+constexpr float kShoulderMaxDeg = 120.0F;
+
+/** @brief 工具段：腕点 → 夹爪尖（mm，与 sim 的 `geom.toolMm` 同一个数） */
+constexpr float kToolMm = 128.35F;
+
+/** @brief 抓取点深度（mm，0 = IK 末端就是夹爪尖，不再沿爪长取点） */
+constexpr float kGraspMm = 0.0F;
+
+/**
  * @brief 几何模型
- * @details 大臂 θ1 ∈ [7.10°, 172.90°]，zero 90° = 竖直；小臂 θ2 ∈ [−42°, +132°]，zero 45° = 半折。
- *          余量 3° 的来源：θ1 是底盘接触角（kShoulderContactDeg），θ2 是舵机自身 180° 行程（D-1）。
+ * @details **与仿真页同一套**：L2 = 40.08 腕点连杆 + 128.35 工具 = **168.43**（共线合并），
+ *          抓取深度取 0 ⇒ IK 的末端就是夹爪尖。
+ *          大臂 θ1 ∈ [30.00°, 120.00°]（两端策略限位），zero 90° = 竖直；
+ *          小臂 θ2 ∈ [−42°, +132°]，zero 45° = 半折。
+ *          小臂的 3° 余量是舵机自身 180° 行程（D-1）。
  *          小臂行程不对称：以伸直为基准，前（超伸侧）只有 42°，后（折叠侧）132°。
- *          两路跨度 165.8° / 174°（= 184.2% / 193.3% 行程），一格行程 0.9°。
- * @note zero_deg 必须等于 (min+max)/2。余量是对称退的，所以 percent=0 的物理位置没变；
- *       文件末尾的 static_assert 会替你把这条卡住。
+ *          两路跨度 90° / 174°（= 100% / 193.3% 行程），一格行程 0.9°。
+ * @warning L2 从 40.08 变成 168.43 以后，可达域变成 r ∈ [230.59, 244.43] 的一条**窄环**
+ *          （内半径 230.59 是肘 −42° 顶出来的）。所以中立位必须搬到环上，(105.2, 38.3) 已经不够。
+ * @note θ1 的 zero 不再是行程中点（中点 75°），所以 `zero_at_mid` 只对 θ2 成立；
+ *       要保证的是「percent = 0 仍落在 90° 竖直」，见文件末尾的 assert。
  */
 constexpr arm_kinematics::Model kGeom = {
-    76.0F, 40.08F, // L1 大臂 / L2 小臂（轴心距，实测）
-    {90.0F, 0.9F, kShoulderContactDeg + kStopBackoffDeg, // shoulder: zero / deg% / min = 7.10
-     180.0F - kShoulderContactDeg - kStopBackoffDeg},    //           max = 172.90
+    76.0F, 168.43F, // L1 大臂 / L2 = 40.08 腕点连杆 + 128.35 工具（共线）
+    {90.0F, 0.9F, kShoulderMinDeg, kShoulderMaxDeg}, // shoulder: zero / deg% / min=30 / max=120
     {45.0F, 0.9F, -45.0F + kStopBackoffDeg, // elbow: zero / deg% / min = −42.00
      135.0F - kStopBackoffDeg},             //        max = +132.00
     +1,                                     // elbow_sign = +1 高肘（上吊）构型
@@ -151,17 +161,14 @@ struct Workspace {
 
 /**
  * @brief 笛卡尔工作区实例
- * @details 前半平面可达域是一条**弧带**，不是一个矩形：
- *          θ2 在右半平面只能用 [−42°,0]（超伸侧只有 42°，含 3° 余量），所以半径只能落在
- *          109.13 ~ 116.08 mm（6.95 mm 厚），围成一条从 β≈7° 扫到近乎竖直的带子；
- *          再往正前方（β→0°）大臂就要贴底盘了（kShoulderContactDeg），所以带子不是从 (116,0) 起的。
- *          域宽（前后）不随 x 变，随 β 变 —— 矩形只能保守包住，靠 solve_xy 的圆环钳位
- *          把框内偏心的命令点投影到弧带上，所以这里是"软边界"：
- *          框内不等于逐点可达，但任何点都会被钳到最近的弧带位置。
- * @note 要更大的平面工作区只能放开小臂前侧行程或换连杆，加工作区没用。
+ * @details **跟仿真页一致**：到达域是 r ∈ [230.59, 244.43] 的一条窄环（L2 合并工具后，肘 −42° 顶出内半径），
+ *          矩形只负责挡掉不该去的地方（地面 y < −1、超伸展区），框内够不着由 solve_xy 的圆环钳位
+ *          投影到环带上，所以这里是"软边界"。
+ * @note 跨肩轴（x_min < 0）是允许的：θ1 放开到 120° 以后末端可以去车身后上方。
+ * @note 要更大的平面工作区只能放开小臂前侧行程或换连杆，加矩形没用。
  *       TBD-11：实物工位摆好后，按实际抓取点再往里缩一次。
  */
-constexpr Workspace kWorkspace = {70.0F, 116.0F, -20.0F, 85.0F};
+constexpr Workspace kWorkspace = {-207.0F, 234.0F, -1.0F, 243.0F};
 
 /**
  * @brief 速度与手感参数
@@ -180,15 +187,15 @@ struct Motion {
 
 /**
  * @brief 速度与手感实例
- * @note slew 沿用 car_config 原值 300 %/s；sag 默认 0 = 关闭（见风险表 R-1）。
+ * @note slew 600 %/s 是配 120 mm/s 的（4 倍余量算出来 509）；sag 默认 0 = 关闭（见风险表 R-1）。
  */
 constexpr Motion kMotion = {
-    50.0F,                // cart_speed_mm_per_second
-    300.0F,               // slew_percent_per_second（car_config 原值）
+    120.0F,               // cart_speed_mm_per_second（满杆 120 mm/s；原 50 太钝）
+    600.0F,               // slew_percent_per_second（配 120 mm/s，4 倍余量 509 → 600）
     1.0F,                 // settle_percent
     0.0F,                 // sag：默认关闭，见风险表
     100U,                 // max_elapsed_ms
-    {150, 150, 200, 150}, // jog: 肩/肘（占位）/夹爪/腕
+    {150, 150, 600, 400}, // jog: 肩/肘（占位）/夹爪 600 腕 400 %/s（原 200/150 太钝）
     0.2F,                 // stick_damping：仿真实测 0.2 → 抖动 0.061 mm/帧²（0.02 时 3.08）
     0.02F,                // stick_box_tol：舵机一个步进 2.6 mm 的 1%，刚好盖住线性化残差
 };
@@ -215,10 +222,11 @@ struct Point {
 
 /**
  * @brief 中立位（Start 的目标，也是上电点）
- * @details 必须等于 `arm_pose.cpp` 的 `kZeroPercent{-66, -86}` 的 FK，否则按 Start 第一帧会跳。
- * @note 坐标是 TBD-8 占位值：验过可达且在工作区内（β=20°、r=112），没对过实际工位，标定后替换。
+ * @details 必须等于 `arm_pose.cpp` 的 `kZeroPercent{-51.3, -88.3}` 的 FK，否则按 Start 第一帧会跳。
+ * @note (221, 80)：r = 235.0 mm，落在 [230.59, 244.43] 的环带里（离内外边界 4.4 / 9.4 mm），
+ *       对应 θ1 = 43.9°、θ2 = −34.5°。迁到工具模型（L2=168.43）后 (105.2, 38.3) 已在死区里。
  */
-constexpr Point kNeutralPose = {105.2F, 38.3F};
+constexpr Point kNeutralPose = {221.0F, 80.0F};
 
 /**
  * @brief 中立位是否落在工作区矩形内
@@ -235,12 +243,16 @@ constexpr bool neutral_in_area() {
 static_assert(kGeom.upper_mm > 0.0F && kGeom.fore_mm > 0.0F, "连杆长度必须为正");
 static_assert(kGeom.elbow_sign == 1 || kGeom.elbow_sign == -1, "elbow_sign 只能是 ±1");
 static_assert(inner_radius_ok(), "|L1-L2| 太小，折叠区数值病态，检查连杆长度");
-static_assert(zero_at_mid(kGeom.shoulder) && zero_at_mid(kGeom.elbow),
-              "zero_deg 必须等于行程中点：否则退余量会挪动 percent=0 的物理位置");
+static_assert(zero_at_mid(kGeom.elbow),
+              "θ2 的 zero_deg 必须等于行程中点：否则退余量会挪动 percent=0 的物理位置");
+static_assert(kGeom.shoulder.zero_deg == 90.0F && kGeom.shoulder.range_min_deg < 90.0F &&
+                  kGeom.shoulder.range_max_deg > 90.0F,
+              "θ1 的 zero 必须钉在 90°（竖直）且落在限位内：限位是策略，不能把标定挪走");
+static_assert(kGraspMm >= 0.0F && kGraspMm < kToolMm,
+              "抓取深度必须落在 [0, 工具段长度) 内：0 = IK 末端就是夹爪尖");
 static_assert(span_within_travel(kGeom.shoulder) && span_within_travel(kGeom.elbow),
               "角度跨度超过舵机行程（200%），检查 range_*_deg 与 deg_per_percent");
 static_assert(kStopBackoffDeg > 0.0F, "两端余量必须为正：0 就是回到「零余量顶死」的老问题");
-static_assert(kShoulderContactDeg > 0.0F, "底盘接触角必须为正（asin(1/14) = 4.10）");
 static_assert(arm_joint::kChannelCount == 4U, "关节层通道数与四路舵机不一致");
 static_assert(kShoulderServo < kServoCount && kElbowServo < kServoCount &&
                   kGripperServo < kServoCount && kWristServo < kServoCount,
@@ -254,7 +266,8 @@ static_assert(kJointLimits[kElbowServo].min_percent >= -100.0F &&
 static_assert(kJointLimits[kShoulderServo].min_percent < kJointLimits[kShoulderServo].max_percent &&
                   kJointLimits[kElbowServo].min_percent < kJointLimits[kElbowServo].max_percent,
               "角度限位上下界颠倒");
-static_assert(kWorkspace.x_min_mm > 0.0F, "工作区 x_min 必须为正，否则末端会穿过肩轴");
+static_assert(kWorkspace.x_min_mm >= -(kGeom.upper_mm + kGeom.fore_mm),
+              "工作区 x_min 超出最大伸展（负值 = 后方，允许跨肩轴，但不能超出 L1+L2）");
 static_assert(kWorkspace.x_min_mm < kWorkspace.x_max_mm, "工作区 x 上下界颠倒");
 static_assert(kWorkspace.y_min_mm < kWorkspace.y_max_mm, "工作区 y 上下界颠倒");
 static_assert(kWorkspace.x_max_mm <= kGeom.upper_mm + kGeom.fore_mm,

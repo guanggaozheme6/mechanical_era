@@ -20,6 +20,7 @@
  */
 #include "mode_control.hpp"
 #include "ps2_protocol.hpp"
+#include "arm_config.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -218,11 +219,14 @@ int main() {
         const ArmSnap s = snap(after);
         char detail[192];
         std::snprintf(detail, sizeof(detail),
-                      "tgt %.1f→(%.1f,%.1f) 期望 (105.2,38.3)；S3 %d→%d S4 %d→%d",
+                      "tgt %.1f→(%.1f,%.1f) 期望 (%.1f,%.1f)；S3 %d→%d S4 %d→%d",
                       static_cast<double>(before.tx), static_cast<double>(s.tx),
-                      static_cast<double>(s.ty), before.s3, s.s3, before.s4, s.s4);
-        check(std::fabs(s.tx - 105.2F) < 0.4F && std::fabs(s.ty - 38.3F) < 0.4F &&
-                  s.s3 == before.s3 && s.s4 == before.s4,
+                      static_cast<double>(s.ty), static_cast<double>(arm_config::kNeutralPose.x_mm),
+                      static_cast<double>(arm_config::kNeutralPose.y_mm), before.s3, s.s3, before.s4,
+                      s.s4);
+        check(std::fabs(s.tx - arm_config::kNeutralPose.x_mm) < 0.4F &&
+                  std::fabs(s.ty - arm_config::kNeutralPose.y_mm) < 0.4F && s.s3 == before.s3 &&
+                  s.s4 == before.s4,
               "K7 Start 回中立位且不碰夹爪/腕", detail);
     }
 
@@ -245,16 +249,16 @@ int main() {
               "K8 旧预设键 / Select 已无功能", detail);
     }
 
-    /* ---- K9：绝对坐标入口（上位机 / 动作序列）仍可用 ---- */
+    /* ---- K9：绝对坐标入口（上位机 / 动作序列）仍可用，取一个 θ1 落在策略限位内的点 ---- */
     {
-        const bool ok = arm_pose_request_xy(114.0F, 0.0F);
+        const bool ok = arm_pose_request_xy(222.0F, 81.0F); // 工具模型环带上的点（r=236.3）
         const ArmFeedback feedback = arm_pose_feedback();
         char detail[160];
-        std::snprintf(detail, sizeof(detail), "request_xy(114,0) → tgt=(%.1f,%.1f) 命中=%d",
+        std::snprintf(detail, sizeof(detail), "request_xy(222,81) → tgt=(%.1f,%.1f) 命中=%d",
                       static_cast<double>(feedback.target_x_mm),
                       static_cast<double>(feedback.target_y_mm), ok ? 1 : 0);
-        check(ok && std::fabs(feedback.target_x_mm - 114.0F) < 0.4F &&
-                  std::fabs(feedback.target_y_mm) < 0.4F,
+        check(ok && std::fabs(feedback.target_x_mm - 222.0F) < 0.4F &&
+                  std::fabs(feedback.target_y_mm - 81.0F) < 0.4F,
               "K9 arm_pose_request_xy 直接给坐标", detail);
     }
 

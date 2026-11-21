@@ -163,7 +163,7 @@
     <canvas id="cv"></canvas>
     <div class="leg">
       <span><span class="sw" style="background:rgba(34,211,238,.45)"></span>固件能夹住（沿 46 mm 夹爪线有精确解、选支也过）</span>
-      <span><span class="sw" style="background:rgba(245,165,36,.35)"></span>只有另一支能到（θ2 符号与固件选支相反，固件解不出）</span>
+      <span><span class="sw" style="background:rgba(245,165,36,.35)"></span>另一支（低肘）—— 固件现在两支都试，图上已并入青色</span>
       <span><span class="sw" style="background:rgba(255,107,107,.22)"></span>干涉区（臂会撞底盘/地面）不画 = 不可达</span>
       <span><i style="border-color:#a78bfa;border-top-style:dashed"></i>工作区（软边界 kWorkspace）</span>
       <span><i style="border-color:#e8eef7"></i>大臂 L1</span>
@@ -292,6 +292,8 @@
 <script src="cube3d.js"></script>
 <script src="arm_core.js"></script>
 <script src="stick_limit.js"></script>
+<script src="esp32_link.js"></script>
+<script src="esp32_panel.js"></script>
 <script>
 (function () {
 "use strict";
@@ -317,16 +319,16 @@ const DEFAULT_CFG = {
     jawMm: 46.0,          // 末端 46 mm 是夹爪本体：夹取点可落在这段上任意位置
     elbowSign: 1,
     // 与 Include/arm_config.hpp 同步：θ1 = 底盘接触角 4.10° ± 3° 余量，θ2 = 舵机行程 ±（180−3）°
-    shoulder: { zeroDeg: 90.0, degPerPercent: 0.9, minDeg: 7.10, maxDeg: 172.90 },
+    shoulder: { zeroDeg: 90.0, degPerPercent: 0.9, minDeg: 30.00, maxDeg: 120.00 },
     elbow: { zeroDeg: 45.0, degPerPercent: 0.9, minDeg: -42.0, maxDeg: 132.0 }
   },
   ws: { xMin: 0, xMax: 0, yMin: 0, yMax: 0 },   // 首帧按可达域拟合
   motion: {
-    cartSpeed: 50, slew: 300, settle: 1, sag: 0, maxElapsedMs: 100,
-    jog: [150, 150, 200, 150],
+    cartSpeed: 120, slew: 600, settle: 1, sag: 0, maxElapsedMs: 100,
+    jog: [150, 150, 600, 400],
     boxTol: 0.02        // 矩形当墙的线性化残差容差（mm）→ kMotion.stick_box_tol_mm
   },
-  state: { p1: -66, p2: -86, p3: 0, p4: 0, graspMm: 23.0 },
+  state: { p1: -51.3, p2: -88.3, p3: 0, p4: 0, graspMm: 0 },
   // 摇杆（左摇杆 → 末端速度 → 限位策略）。与固件 arm_pose_stick_velocity + 限位那一步对应
   stick: {
     x: 0, y: 0,        // 推杆量，-100..100（圆盘坐标，y 向上为正）
@@ -359,7 +361,10 @@ const DEFAULT_CFG = {
 };
 
 const FW_POSES = [
-  { key: "Home",    x: 105.2,  y: 38.3,  grip: 0,   wrist: 0 },
+  // Home = 固件 kNeutralPose（工具模型 r=235 的环带上）
+  { key: "Home",    x: 221.0,  y: 80.0,  grip: 0,   wrist: 0 },
+  // 以下 7 条是「L2=40.08 腕点模型」时代的规划坐标，迁到工具模型（L2=168.43）后
+  // 全部落在内半径 230.59 的死区里 —— 保留只为对照，点它们会被圆环钳位到环带上。
   { key: "Ready",   x: 77.8,   y: 77.8,  grip: -20, wrist: 0 },
   { key: "Reach",   x: 114.0,  y: 0.0,   grip: -40, wrist: 0 },
   { key: "Retract", x: 107.1,  y: 22.81, grip: 0,   wrist: 0 },
@@ -535,10 +540,8 @@ function buildBand() {
         if (i < 0 || j < 0 || i >= iw || j >= ih) { continue; }
         const k = j * iw + i;
         if (cls[k] === 1) { continue; }
-        const wx = ax + (bx - ax) * (t / n);
-        // 固件的选支规则：side = tx>=0 ? -1 : +1 ⇒ θ2 的符号与 x 的符号相反
-        const fw = Math.abs(d2) < 1e-9 || (wx >= 0 ? d2 < 0 : d2 > 0);
-        const want = isBlocked ? 3 : (fw ? 1 : 2);
+        // 固件已改成「双支试解」（先用当前这支、不可达再换另一支）⇒ 两支都算“能夹住”
+        const want = isBlocked ? 3 : 1;
         if (rank[want] > rank[cls[k]]) { cls[k] = want; }
       }
     }
@@ -731,7 +734,16 @@ function selfChecks() {
     const pmin = (c.minDeg - c.zeroDeg) / dpp;
     const pmax = (c.maxDeg - c.zeroDeg) / dpp;
     out.push({ ok: span <= 200 + 1e-6, t: k + " 行程 " + span.toFixed(1) + "% ≤ 200%" });
-    out.push({ ok: Math.abs(c.zeroDeg - mid) < 0.06, t: k + " zero = 行程中点 " + mid.toFixed(1) + "°" });
+    out.push({
+      // θ1 的上限是「不向车身后伸」的策略约束，不是对称退余量 ⇒ 不要求 zero 在中点，
+      // 只要求 percent=0 仍落在 90°（竖直）。θ2 仍必须是行程中点。
+      ok: k === "shoulder"
+        ? (Math.abs(c.zeroDeg - 90) < 0.06 && c.maxDeg <= 90 + 1e-6)
+        : (Math.abs(c.zeroDeg - mid) < 0.06),
+      t: k === "shoulder"
+        ? "shoulder zero=90°（竖直）、上限 ≤ 90°（不向车身后伸）"
+        : k + " zero = 行程中点 " + mid.toFixed(1) + "°"
+    });
     out.push({ ok: pmin >= -100 - 1e-9 && pmax <= 100 + 1e-9,
       t: k + " 限位在 ±100%（" + pmin.toFixed(1) + " ~ " + pmax.toFixed(1) + "%）" });
   });
@@ -2359,7 +2371,19 @@ function applyTarget(x, y, grip, wrist) {
   const g = CFG.geom;
   const fore = Core.foreLength(g);
   const sCur = Core.clampf(CFG.state.graspMm, 0, jawLen());
-  let sol = Core.solveXYAt(g, x, y, Math.max(Core.MIN_RADIUS_MM, fore - sCur));
+  const l2Use = Math.max(Core.MIN_RADIUS_MM, fore - sCur);
+  // 选支：与固件 arm_pose::pick_nearest_branch 同一规则 —— 两支都算，挑离当前关节角最近的那支。
+  // 近支可行就用；近支不可行、只能换支时：跳变 > 20%（≈18°/轴）就**停在边界**，不许甩过去。
+  const pair = Core.solveXYBoth(g, x, y, l2Use);
+  const okOf = function (s) { return s.reachable && !s.limited; };
+  const distOf = function (s) {
+    return Math.abs(s.shoulderPercent - CFG.state.p1) + Math.abs(s.elbowPercent - CFG.state.p2);
+  };
+  const primaryNear = distOf(pair.primary) <= distOf(pair.mirrored);
+  const nearSol = primaryNear ? pair.primary : pair.mirrored;
+  const farSol = primaryNear ? pair.mirrored : pair.primary;
+  let sol = nearSol;
+  if (!okOf(nearSol) && okOf(farSol) && distOf(farSol) <= 20) { sol = farSol; }
   let sPick = sCur;
   // 当前夹取点咬不到就沿 46 mm 夹爪线扫一遍，取离当前 s 最近的精确解
   if (!(sol.reachable && !sol.limited) && jawLen() > 0) {
@@ -2506,7 +2530,7 @@ function buildHpp() {
   const d = derived();
   const fore = r2(Core.foreLength(g));
   // 固件只有中立位一条；其余按规划坐标打进注释，别生成编不过的 kPoses[8]（D-5）。
-  const home = CFG.poses[0] || { x: 105.2, y: 38.3 };
+  const home = CFG.poses[0] || { x: 221, y: 80 };
   const planRows = CFG.poses.map(function (p, i) {
     const scan = scanGraspOK(p.x, p.y);
     const s = scan.length ? scan[Math.floor(scan.length / 2)].sol : Core.solveXY(g, p.x, p.y);
@@ -2641,7 +2665,7 @@ function mergeCfg(obj) {
 }
 
 /* ======================= 持久化 ======================= */
-const LS_KEY = "mech_era_arm_sim_v1";
+const LS_KEY = "mech_era_arm_sim_v2";   // v2：θ1 上限改 45°（策略约束），旧存档的 172.9 不再生效
 function saveCfg() {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({

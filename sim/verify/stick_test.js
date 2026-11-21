@@ -13,10 +13,10 @@
  *   A1 向内推：θ2 顶到 −45° 后 S2 停在 −100%，半径锁在内半径上（±0.6 mm）
  *   A2 任何一帧的末端位移都不超过期望步长的 1.15 倍（不许冲）
  *   A3 向外推（末端接近伸直）抖动 ≤ 0.5 mm/帧²
- *   A4 向上推：关节域位移 ≥ 末端域的 2 倍（末端域被圆环钳位咬住）
+ *   A4 向下推：末端域 limited、关节域停在 θ1 下限（30°）
  *   A5 矩形当墙：不越界 + 沿边切向滑
  *   A6 全场景不撞底盘/地面
- *   A7 向下推能伸到车前方地面（y ≤ 地面 + 3 mm）—— 末端域会停在半空
+ *   A7 向下推停在 θ1 下限，够不到地面（θ1 ≥ 30° 之后）
  */
 "use strict";
 
@@ -141,19 +141,19 @@ check(
     "（二阶差 " + maxJitter(outward).toFixed(3) + " mm/帧²，含顶墙后的方向突变）"
 );
 
-// A4 向下推：进入 β<−15.2° 的死角后，末端域「θ1 越限 → 整帧不下发」会卡住，
-//    关节域让 θ1 顶在限位上、由 θ2 继续走，末端沿 θ1=0 这条边界滑下去。
+// A4 向下推：θ1 下限现在是策略限位 30°，推到底关节域应停在 S1 下限（−66.7%），
+//    末端域则因为「θ1 越限 → 整帧不下发」而出现 limited 帧。
 const downSlide = run("slide", HOME, 0, -50, 120);
 const downEnd = run("end", HOME, 0, -50, 120);
 const limEnd = downEnd.filter(function (r) { return r.flag === "limited"; }).length;
 const limSlide = downSlide.filter(function (r) { return r.flag === "limited"; }).length;
-const yS = downSlide[downSlide.length - 1].to.y;
-const yE = downEnd[downEnd.length - 1].to.y;
+const P1_MIN = (g.shoulder.minDeg - g.shoulder.zeroDeg) / g.shoulder.degPerPercent; // θ1=30° ⇒ −66.7%
+const p1S = downSlide[downSlide.length - 1].p1;
 check(
-  limEnd > 0 && limSlide === 0 && yS < yE - 2.0,
-  "A4 向下进死角：末端域会 limited 卡住，关节域沿 θ1 边界滑",
-  "limited 帧 末端域 " + limEnd + " / 关节域 " + limSlide +
-    "；终点 y 关节域 " + yS.toFixed(1) + " vs 末端域 " + yE.toFixed(1)
+  limEnd > 0 && limSlide === 0 && Math.abs(p1S - P1_MIN) < 1.0,
+  "A4 向下推：末端域 limited、关节域停在 θ1 下限（30°）",
+  "S1=" + p1S.toFixed(1) + "%（下限 " + P1_MIN.toFixed(1) + "%）" +
+    "  limited 帧 末端域 " + limEnd + " / 关节域 " + limSlide
 );
 
 // A5 矩形当墙：斜向推（+x +y），x 撞到上界后不该停住，而是沿边继续往 +y 滑，
@@ -171,20 +171,20 @@ check(
     dyWall.toFixed(1) + " mm"
 );
 
-// A7 伸到地面：车前方那片地面（y=−77 上 x 217~223）是够得到的，
-//    但「大臂压到车体上表面」会挡住直路，只有让 θ2 单独折叠才走得下去 ——
-//    没有单关节兜底方向时这里会整帧 STUCK（实测卡在 y=−62.9）。
+// A7 够地面：θ1 下限收到 30° 以后车前方的地面已经够不到了（末端最低 ~23 mm），
+//    这条改成「推到底就停在下限上，且不越进地面」—— 放开 θ1 下限时它会重新变成够得到。
 const wsFull = { xMin: -243, xMax: 244, yMin: -77, yMax: 243 };
 const downFullSlide = run("slide", HOME, 0, -50, 600, wsFull);
 const downFullEnd = run("end", HOME, 0, -50, 600, wsFull);
 const lowS = downFullSlide.reduce(function (a, r) { return Math.min(a, r.to.y); }, Infinity);
 const lowE = downFullEnd.reduce(function (a, r) { return Math.min(a, r.to.y); }, Infinity);
+const p1Full = downFullSlide[downFullSlide.length - 1].p1;
 const groundY = -(CH.clearanceMm + CH.bodyMm);
 check(
-  lowS <= groundY + 3,
-  "A7 向下推能伸到车前方地面",
-  "关节域最低 y=" + lowS.toFixed(1) + " / 末端域 y=" + lowE.toFixed(1) +
-    "（地面 " + groundY + "，差 " + (lowS - groundY).toFixed(1) + " mm）"
+  Math.abs(p1Full - P1_MIN) < 1.0 && lowS > groundY,
+  "A7 向下推停在 θ1 下限，够不到地面（θ1 ≥ 30°）",
+  "S1=" + p1Full.toFixed(1) + "%（下限 " + P1_MIN.toFixed(1) + "%） 最低 y 关节域=" +
+    lowS.toFixed(1) + " / 末端域=" + lowE.toFixed(1) + "（地面 " + groundY + "）"
 );
 
 /* ---------------- 报告 ---------------- */

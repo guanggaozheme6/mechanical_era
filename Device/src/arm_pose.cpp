@@ -43,9 +43,9 @@ using arm_config::kWorkspace;
 /**
  * @brief 上电时四路的目标行程（必须落在 kWorkspace 内）
  * @details percent=0 意味着大臂竖直 + 小臂半折(45°)，末端绕在肩上方，
- *          不在工作区里；上电点直接对齐 kNeutralPose=(105.2, 38.3)。
+ *          不在工作区里；上电点直接对齐 kNeutralPose=(221, 80)（工具模型下 r=235 的环带上）。
  */
-constexpr float kZeroPercent[kServoCount] = {-66.0F, -86.0F, 0.0F, 0.0F};
+constexpr float kZeroPercent[kServoCount] = {-51.3F, -88.3F, 0.0F, 0.0F};
 
 /**
  * @brief 标定期初值（行程百分比，-100..100）
@@ -89,6 +89,65 @@ float g_cart_vy = 0.0F;
 uint32_t g_last_ms = 0U;
 ArmFeedback g_fb;
 bool g_neutral_ok = true; // 上电自检：中立位可达且不越限
+
+/**
+ * @brief 换支允许的最大关节跳变（% 行程，20% ≈ 每轴 18°）
+ * @details 两支在关节空间相差 2α，α 最大可到 40°+；超过这个量就宁可**停在边界上**，
+ *          也不让臂一次甩过去 —— 用户要的是「变化尽量平滑」，不是「总能到」。
+ */
+constexpr float kMaxFlipPercent = 20.0F;
+
+/**
+ * @brief 是否处于「摇杆连续推」模式（决定换支时要不要踩刹车）
+ * @details 只有连续流（摇杆）才需要防跳变：目标点每帧几毫米地挪，一旦跨过换支边界，
+ *          臂会在两帧之间甩到 2α 之外。绝对坐标请求（动作序列 / 上位机）本来就允许大行程，
+ *          由 slew 限速就够了，不该被这条规则拒绝。
+ *          `set_cart_velocity` 在有速度时置位，`request_xy` / `request_neutral` 清位。
+ */
+bool g_guard_flip = false;
+
+/**
+ * @brief 在两支里挑「离当前关节角最近」的那一支
+ * @details 旧做法是「永远高肘」再靠一个记忆位换支，结果是：
+ *          ① 跨 x=0（肩轴竖线）时 θ2 的符号跟着 x 的符号翻，θ1 会跳 2α；
+ *          ② 换支那一刻目标一次性跳完，slew 再快也是一次可见的甩。
+ *          现在按关节空间距离选支，并且：
+ *          - 近的那支可行 → 直接用（正常运动，位移由 slew 限速）
+ *          - 近的那支不可行、只能换支 → 若换支跳变 > kMaxFlipPercent，就**拒绝**（返回带 limited 的结果），
+ *            让臂停在边界上，而不是甩到另一支
+ * @param x_mm 目标 x（mm，已过工作区钳位）
+ * @param y_mm 目标 y（mm）
+ * @return 选中的解；带 limited 标记时调用方照旧「整帧不下发」
+ */
+arm_kinematics::Solution pick_nearest_branch(float x_mm, float y_mm) {
+    const arm_kinematics::BothSolutions both = arm_kinematics::solve_xy_both(kGeom, x_mm, y_mm);
+    const float q1 = static_cast<float>(
+        arm_joint::output_percent(g_bank.channel[arm_config::kShoulderServo]));
+    const float q2 =
+        static_cast<float>(arm_joint::output_percent(g_bank.channel[arm_config::kElbowServo]));
+
+    const auto feasible = [](const arm_kinematics::Solution &s) {
+        return s.reachable && !s.limited;
+    };
+    const auto dist = [q1, q2](const arm_kinematics::Solution &s) {
+        return std::fabs(s.shoulder_percent - q1) + std::fabs(s.elbow_percent - q2);
+    };
+
+    const bool primary_near = dist(both.primary) <= dist(both.mirrored);
+    const arm_kinematics::Solution &near = primary_near ? both.primary : both.mirrored;
+    const arm_kinematics::Solution &far = primary_near ? both.mirrored : both.primary;
+
+    if (feasible(near)) {
+        return near; // 正常运动
+    }
+    if (!feasible(far)) {
+        return near; // 两支都不行：交给上层判 limited
+    }
+    if (dist(far) > kMaxFlipPercent && g_guard_flip) {
+        return near; // 连续流里换支太远 → 拒绝，停在边界上（near 带 limited 标记）
+    }
+    return far; // 绝对请求 / 小幅换支（<18°/轴）才允许
+}
 
 /* Private functions ---------------------------------------------------------*/
 
@@ -170,7 +229,7 @@ bool apply_xy(float x_mm, float y_mm, float &applied_x, float &applied_y) {
         wall = true;
     }
 
-    const arm_kinematics::Solution solution = arm_kinematics::solve_xy(kGeom, tx, ty);
+    const arm_kinematics::Solution solution = pick_nearest_branch(tx, ty);
     applied_x = tx;
     applied_y = ty;
     g_fb.reachable = solution.reachable; // 没被径向钳位 ⇒ 精确命中
@@ -267,8 +326,9 @@ void arm_pose_init(uint32_t now_ms) {
     arm_joint::bank_configure(g_bank, arm_config::kJointLimits, kZeroPercent);
 
     // 中立位自检：坐标填错时立刻可见（串口 neutral_ok=0），而不是等按 Start 才发现不动。
-    const arm_kinematics::Solution solution = arm_kinematics::solve_xy(
-        kGeom, kNeutralPose.x_mm, kNeutralPose.y_mm + sag_compensation(kNeutralPose.x_mm));
+    // 用「正支」判定，不看运行时有没有换过支：中立位本来就定义在高肘那一支上。
+    const arm_kinematics::Solution solution = arm_kinematics::solve_xy_side(
+        kGeom, kNeutralPose.x_mm, kNeutralPose.y_mm + sag_compensation(kNeutralPose.x_mm), false);
     g_neutral_ok = solution.reachable && !solution.limited;
     refresh_feedback();
 }
@@ -285,6 +345,7 @@ void arm_pose_request_neutral() {
     }
     g_cart_vx = 0.0F;
     g_cart_vy = 0.0F;
+    g_guard_flip = false; // 回中立位是绝对请求
 
     if (!g_neutral_ok) {
         g_fb.at_wall = true; // 上电自检就没过（中立位够不到），拒绝下发
@@ -312,6 +373,7 @@ bool arm_pose_request_xy(float x_mm, float y_mm) {
     }
     g_cart_vx = 0.0F;
     g_cart_vy = 0.0F;
+    g_guard_flip = false; // 绝对请求：允许大行程换支，速度由 slew 限
     float applied_x = 0.0F;
     float applied_y = 0.0F;
     const bool ok = apply_xy(x_mm, y_mm, applied_x, applied_y);
@@ -332,6 +394,7 @@ void arm_pose_set_cart_velocity(float vx_mm_per_s, float vy_mm_per_s) {
     }
     g_cart_vx = finite(vx_mm_per_s) ? vx_mm_per_s : 0.0F;
     g_cart_vy = finite(vy_mm_per_s) ? vy_mm_per_s : 0.0F;
+    g_guard_flip = (g_cart_vx != 0.0F || g_cart_vy != 0.0F); // 有速度 = 连续流，换支要踩刹车
 }
 
 /**

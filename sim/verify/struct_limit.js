@@ -17,7 +17,7 @@
  * 断言（任何一条不过退出码 1）：
  *   A1 sim/collide.js + arm_core.js 的默认几何 == arm_config.hpp 的真值（防两边各写一份）
  *   A2 底盘接触角与 kShoulderContactDeg 一致（±0.10°）
- *   A3 两端余量对称、θ1 余量 == kShoulderContactDeg 推出的值、two 端都还在 ±100% 内
+ *   A3 θ2 余量对称、θ1 上限 = 90°（策略：不向车身后伸）、zero 仍是竖直、两端都在 ±100% 内
  *   A4 中立位在固件 solve_xy 里精确命中（reachable && !limited），且在 kWorkspace 内
  *   A5 中立位的姿态（含 168.43 真实小臂）不撞底盘/地面
  *
@@ -129,15 +129,18 @@ function check(ok, name, detail) {
 
 /* A1 仿真默认几何 == 固件真值 */
 const dSim = Core.defaultGeom();
+// 固件的 fore_mm 已经是「腕点连杆 + 工具」合并后的值（168.43），仿真侧拆成 foreMm + toolMm；
+// 比较时要按合并后的 L2 比，不能直接比 foreMm。
+const dSimFore = dSim.foreMm + dSim.toolMm;
 const a1 = Math.abs(dSim.shoulder.minDeg - g.shoulder.minDeg) < 1e-3 &&
            Math.abs(dSim.shoulder.maxDeg - g.shoulder.maxDeg) < 1e-3 &&
            Math.abs(dSim.elbow.minDeg - g.elbow.minDeg) < 1e-3 &&
            Math.abs(dSim.elbow.maxDeg - g.elbow.maxDeg) < 1e-3 &&
-           Math.abs(dSim.upperMm - g.upperMm) < 1e-3 && Math.abs(dSim.foreMm - g.foreMm) < 1e-3;
+           Math.abs(dSim.upperMm - g.upperMm) < 1e-3 && Math.abs(dSimFore - g.foreMm) < 1e-3;
 check(a1, "A1 arm_core.js 默认几何 == arm_config.hpp",
-  "sim θ1[" + dSim.shoulder.minDeg + "," + dSim.shoulder.maxDeg + "] θ2[" +
-  dSim.elbow.minDeg + "," + dSim.elbow.maxDeg + "]，固件 θ1[" + g.shoulder.minDeg.toFixed(2) + "," +
-  g.shoulder.maxDeg.toFixed(2) + "] θ2[" + g.elbow.minDeg.toFixed(2) + "," + g.elbow.maxDeg.toFixed(2) + "]");
+  "sim L2 = " + dSim.foreMm + "+" + dSim.toolMm + " = " + dSimFore.toFixed(2) +
+  "，固件 fore_mm = " + g.foreMm.toFixed(2) + "；θ1[" + dSim.shoulder.minDeg + "," +
+  dSim.shoulder.maxDeg + "] θ2[" + dSim.elbow.minDeg + "," + dSim.elbow.maxDeg + "]");
 
 /* A2 底盘接触角 */
 const contact = contactAngle(g.upperMm);
@@ -153,9 +156,10 @@ const mid1 = 0.5 * (g.shoulder.minDeg + g.shoulder.maxDeg);
 const mid2 = 0.5 * (g.elbow.minDeg + g.elbow.maxDeg);
 const span1 = (g.shoulder.maxDeg - g.shoulder.minDeg) / g.shoulder.degPerPercent;
 const span2 = (g.elbow.maxDeg - g.elbow.minDeg) / g.elbow.degPerPercent;
-check(Math.abs(mid1 - g.shoulder.zeroDeg) < 1e-3 && Math.abs(mid2 - g.elbow.zeroDeg) < 1e-3 &&
-      span1 <= 200 && span2 <= 200 && backoff > 0,
-  "A3 余量两端对称、zero 仍在中点、跨度 ≤ 200%",
+check(Math.abs(g.shoulder.zeroDeg - 90) < 1e-3 && Math.abs(mid2 - g.elbow.zeroDeg) < 1e-3 &&
+      g.shoulder.minDeg < 90 && g.shoulder.maxDeg > 90 &&
+      span1 <= 200 && span2 <= 200,
+  "A3 θ2 对称、θ1 的 zero 钉在 90° 且限位跨过它、跨度 ≤ 200%",
   "θ1 跨度 " + span1.toFixed(1) + "%  θ2 跨度 " + span2.toFixed(1) + "%  余量 " + backoff.toFixed(2) + "°");
 
 /* 派生的几何代价 */

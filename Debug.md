@@ -52,7 +52,7 @@
 7. **`sag_mm_per_100mm`**：水平位实测下垂 `d`，`coef = d / (x/100)`。默认 0（关闭）。
 8. **`cart_speed_mm_per_second`**：右摇杆满偏手感；改大之前先确认 `slew_ok()` 编得过。
 
-验收：把臂推到 (105.2, 38.3)，串口 `xy=` 与实物目标点目测偏差 < 5 mm；上电不碰手柄 `neutral_ok=1`。
+验收：把臂推到 (221, 80)，串口 `xy=` 与实物目标点目测偏差 < 5 mm；上电不碰手柄 `neutral_ok=1`。
 
 ---
 
@@ -138,7 +138,7 @@
 | 摇杆限位（贴边滑） | `node sim/verify/stick_port_test.js` | **6/6 PASS**；与 `sim/stick_limit.js` 逐帧对拍 200 步，最大关节偏差 6.7e−4 %，标记 0 处不一致 |
 | 仿真侧限位 | `node sim/verify/stick_test.js` | **7/7 PASS** |
 | IK 对拍 | `node sim/verify/compare.js` | **PASS**（18881 点；奇异带 0.36 mm / 0.12°） |
-| 结构限位派生 | `node sim/verify/struct_limit.js` | **5/5 PASS**（内半径右 109.13 / 左 57.50，弧带 6.95 mm，θ1 余量 3.02°） |
+| 结构限位派生 | `node sim/verify/struct_limit.js` | **5/5 PASS**（内半径右 230.59 / 左 130.44，环带 13.84 mm，θ1 余量 13.85°） |
 
 编译三条主机侧自检的一行命令见 `README.md` §8「主机侧自检」。
 
@@ -161,7 +161,7 @@
 
 1. `kShoulderContactDeg` / `kStopBackoffDeg` 与派生限位（7.10 / 172.90、−42 / +132）、
    `zero_at_mid()` / `span_within_travel()` 及对应 4 条 `static_assert`；
-2. 预设表按 v0.4 的原意精简成 `constexpr Point kNeutralPose{105.2, 38.3}`；
+2. 预设表按 v0.4 的原意精简成 `constexpr Point kNeutralPose{221.0F, 80.0F}`；
    `Preset` / `Pose` / `kPoses[]` / `kPoseCount` / `poses_in_travel()` 全删；
 3. 上电自检从 8 位掩码改成 `bool neutral_ok`，串口改打 `neutral_ok=0/1`；
 4. 顺手清掉三个没人调用的接口（`arm_pose_value` / `arm_pose_gripper_servo` /

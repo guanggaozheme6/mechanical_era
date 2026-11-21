@@ -241,4 +241,38 @@ Solution solve_xy(const Model &model, float x_mm, float y_mm) {
     return solution;
 }
 
+/**
+ * @brief 取另一支构型的逆解
+ * @details 只是把 model 的 elbow_sign 镜像一下再走同一条链路：不复制算法，
+ *          两支的量程、限位、FK 自检完全一致，只有 θ2 的符号相反。
+ * @param model 几何模型
+ * @param x_mm 目标腕点 x（mm）
+ * @param y_mm 目标腕点 y（mm）
+ * @param flip_elbow true = 取与 elbow_sign 相反的那一支
+ * @return 逆解结果
+ */
+Solution solve_xy_side(const Model &model, float x_mm, float y_mm, bool flip_elbow) {
+    if (!flip_elbow) {
+        return solve_xy(model, x_mm, y_mm);
+    }
+    Model mirrored = model;
+    mirrored.elbow_sign = -model.elbow_sign;
+    return solve_xy(mirrored, x_mm, y_mm);
+}
+
+/**
+ * @brief 两支一起给
+ * @details 两次调用各自的 elbow_sign，算法与限位处理完全一致；上层按关节空间距离挑一支。
+ * @param model 几何模型
+ * @param x_mm 目标腕点 x（mm）
+ * @param y_mm 目标腕点 y（mm）
+ * @return primary（elbow_sign 那一支）与 mirrored（镜像支）
+ */
+BothSolutions solve_xy_both(const Model &model, float x_mm, float y_mm) {
+    BothSolutions both{};
+    both.primary = solve_xy_side(model, x_mm, y_mm, false);
+    both.mirrored = solve_xy_side(model, x_mm, y_mm, true);
+    return both;
+}
+
 } // namespace arm_kinematics

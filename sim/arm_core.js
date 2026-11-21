@@ -53,7 +53,7 @@
       foreMm: 40.08, // L2 肘轴 → 腕点（固件现值）
       toolMm: 128.35, // 腕点 → 夹爪末端
       elbowSign: 1, // +1 = 高肘（上吊）构型
-      shoulder: { zeroDeg: 90.0, degPerPercent: 0.9, minDeg: 7.1, maxDeg: 172.9 },
+      shoulder: { zeroDeg: 90.0, degPerPercent: 0.9, minDeg: 30.0, maxDeg: 120.0 },
       elbow: { zeroDeg: 45.0, degPerPercent: 0.9, minDeg: -42.0, maxDeg: 132.0 }
     };
   }
@@ -181,7 +181,29 @@
    * @param yMm 目标 y（mm）
    * @param l2 这次解算的肘→目标长度（mm）
    */
+  /**
+   * @brief 单支求逆解（与固件 arm_kinematics::solve_xy 完全同语义）
+   * @note 双支选择在固件里是 arm_pose 的职责（solve_dual），这一层必须保持「只算一支」，
+   *       否则 Algorithm 层实现和 sim 对拍会不一致（stick_port 的 P1 就靠这条）。
+   */
   function solveXYAt(g, xMm, yMm, l2) {
+    return solveXYOnce(g, xMm, yMm, l2, g.elbowSign);
+  }
+
+  /** @brief 指定另一支（flip=true 取镜像支）；给页面的目标入口做双支试解用 */
+  function solveXYAtSide(g, xMm, yMm, l2, flip) {
+    return solveXYOnce(g, xMm, yMm, l2, flip ? -g.elbowSign : g.elbowSign);
+  }
+
+  /** @brief 两支一起给：页面按「离当前关节角最近」选支（与固件 pick_nearest_branch 同一规则） */
+  function solveXYBoth(g, xMm, yMm, l2) {
+    return {
+      primary: solveXYOnce(g, xMm, yMm, l2, g.elbowSign),
+      mirrored: solveXYOnce(g, xMm, yMm, l2, -g.elbowSign)
+    };
+  }
+
+  function solveXYOnce(g, xMm, yMm, l2, elbowSign) {
     const l1 = g.upperMm;
 
     let reachable = true;
@@ -235,9 +257,9 @@
     const alpha = Math.atan2(l2 * Math.sin(a), l1 + l2 * Math.cos(a));
     const beta = Math.atan2(ty, tx);
 
-    // 取肘点更高的一支：θ2 的符号与目标 x 的符号相反
+    // 取肘点更高的一支：θ2 的符号与目标 x 的符号相反（elbowSign = ±1 是整体镜像）
     const side = tx >= 0 ? -1 : 1;
-    const t2 = g.elbowSign * side * a;
+    const t2 = elbowSign * side * a;
     const t1 = beta + (t2 >= 0 ? -alpha : alpha);
 
     let d1 = t1 * DEG;
@@ -385,6 +407,8 @@
     solveForwardAt: solveForwardAt,
     solveXY: solveXY,
     solveXYAt: solveXYAt,
+    solveXYAtSide: solveXYAtSide,
+    solveXYBoth: solveXYBoth,
     scanGrasp: scanGrasp,
     exact: exact,
     reachableAny: reachableAny,

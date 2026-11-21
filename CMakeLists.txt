@@ -18,7 +18,6 @@ target_sources(${PROJECT_NAME} PRIVATE
     # Task 层：业务编排 / 控制循环 / 模式状态机
     Task/src/main.cpp
     Task/src/mode_control.cpp
-    Task/src/diagnostics.cpp
     # Device 层：协议解析 / 设备状态机 / 闭环接口
     Device/src/ps2_protocol.cpp
     Device/src/drive_control.cpp

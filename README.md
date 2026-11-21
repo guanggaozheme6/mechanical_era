@@ -146,10 +146,10 @@ ps2_update() ─► ps2_read() ─► mode_control_update(frame, now) ─┬─�
 | --- | --- |
 | **左摇杆 Y / X** | 底盘前进后退 / 左右平移，死区 16，满偏 100% |
 | **L1 / R1** | 底盘原地左 / 右转（`kRotateDutyPercent` = 80；同按 = 相抵） |
-| **右摇杆 X / Y** | 机械臂末端笛卡尔速度：X 前伸 / 回收，Y 抬升 / 下压；平方律，满杆 50 mm/s，死区 8，松手即停 |
-| **L2 / R2** | 夹爪 松 / 紧（servo[2]，200 %/s；**正行程 = 张开**，同按 = 相抵） |
-| **← / →** | 腕 roll 左 / 右转（servo[3]，150 %/s；**正输出 = 左转**，同按 = 相抵） |
-| **Start** | 机械臂回中立位（= 上电姿态 (105.2, 38.3)），**不动夹爪和腕** |
+| **右摇杆 X / Y** | 机械臂末端笛卡尔速度：X 前伸 / 回收，Y 抬升 / 下压；平方律，满杆 120 mm/s，死区 8，松手即停 |
+| **L2 / R2** | 夹爪 松 / 紧（servo[2]，600 %/s；**正行程 = 张开**，同按 = 相抵） |
+| **← / →** | 腕 roll 左 / 右转（servo[3]，400 %/s；**正输出 = 左转**，同按 = 相抵） |
+| **Start** | 机械臂回中立位（= 上电姿态 (221, 80)），**不动夹爪和腕** |
 | `L3` + `R3` | 同按 ≥ 200 ms 锁定急停，再按一次解除 |
 | ↑ / ↓ / Select / △ / ○ / ╳ / □ | 无功能（v0.4 删掉了预设与模式键） |
 
@@ -209,29 +209,29 @@ ARM S1=-19 S2=-51 S3=0 S4=0 xy=(190.0,10.0) tgt=(190.0,10.0) th=(-17.2,43.8) ok=
 
 | 项 | 现值 | 位置 | 怎么拿 |
 | --- | --- | --- | --- |
-| `upper_mm` / `fore_mm` | 76 / 40.08 | `kGeom` | 卡尺量两段**轴心距**（末端 = 腕点） |
-| `shoulder.zero_deg` | 90.0 | `kGeom` | **必须是行程中点**：θ1∈[7.10,172.90] ⇒ 竖直向上 = 0% |
+| `upper_mm` / `fore_mm` | 76 / **168.43** | `kGeom` | 大臂轴心距；小臂 = 40.08 腕点连杆 + 128.35 工具（共线合并），**末端 = 夹爪尖**（抓取深度 0） |
+| `shoulder.zero_deg` | 90.0 | `kGeom` | 钉死在 90°（竖直 = 0%），不随限位移动：θ1 的限位是策略量 |
 | `elbow.zero_deg` | 45.0 | `kGeom` | **必须是行程中点**：θ2∈[−42,+132] ⇒ 半折 = 0% |
 | `shoulder/elbow.deg_per_percent` | 0.9 | `kGeom` | `ARM_BRINGUP` 推到两个点（如 +30 / +60），角度差 = k，带符号 |
-| `shoulder.range_min/max_deg` | **7.10 / 172.90** | `kGeom` | 底盘接触角 `asin(1/14)=4.10°` + 3° 余量。**0°/180° 是大臂躺在底盘上，根本到不了**（`kShoulderContactDeg` / `kStopBackoffDeg` 派生） |
+| `shoulder.range_min/max_deg` | **30 / 120** | `kGeom` | **策略限位**：只压在胸前一段。percent 范围 −66.7% ~ +33.3%。下方 3 条规划坐标（Reach/Retract/Place）会因此被钳住 |
 | `elbow.range_min/max_deg` | **−42 / +132** | `kGeom` | 舵机 180° 行程两端各退 3°；前超伸 42°／后折叠 132°，内半径按侧不同 |
 | `elbow_sign` | +1 | `kGeom` | 高肘（上吊）；+1 取肘点更高的一支，−1 整体镜像 |
-| `kWorkspace` | 70/116, −20/85 | `arm_config.hpp` | **软边界**：框内靠圆环钳位投影到弧带上 |
-| `kNeutralPose` | 中立位 (105.2, 38.3) | `arm_config.hpp` | 唯一的目标姿态；等于上电点（`kZeroPercent` 的 FK），按 Start 回这里 |
-| `kZeroPercent[4]` | −66 / −86 / 0 / 0 | `arm_pose.cpp` | 上电四路行程（S1/S2 落在中立位，S3/S4 居中） |
+| `kWorkspace` | −207/234, −1/243 | `arm_config.hpp` | **软边界**：可达域是 r ∈ [230.59, 244.43] 的窄环，框内够不着靠圆环钳位投影；x_min<0 让大臂能往车身后伸 |
+| `kNeutralPose` | 中立位 **(221, 80)** | `arm_config.hpp` | 唯一的目标姿态；等于上电点（`kZeroPercent` 的 FK），按 Start 回这里 |
+| `kZeroPercent[4]` | **−51.3 / −88.3** / 0 / 0 | `arm_pose.cpp` | 上电四路行程（S1/S2 落在中立位，S3/S4 居中） |
 | 夹爪正负方向 | 正 = 张开 | `mode_control.cpp` | 标定第一件事：按 `L2`/`R2` 看方向，反了改 `gripper += 100` 的符号 |
 | 腕正负方向 | 正 = 左转 | `mode_control.cpp` | `kWristLeftPercent = +100`；实物反了就对调这两行 |
 | `sag_mm_per_100mm` | 0（关闭） | `kMotion` | 水平位测下垂：`下垂 mm / (x/100)`；作用在中立位/坐标入口的目标点上 |
-| `cart_speed_mm_per_second` | 50 | `kMotion` | 手感，右摇杆满偏时的末端速度 |
-| `slew_percent_per_second` | 300 | `kMotion` | 关节插值限速（编译期要过 4 倍余量自检） |
+| `cart_speed_mm_per_second` | 120 | `kMotion` | 手感，右摇杆满偏时的末端速度（原 50 太钝） |
+| `slew_percent_per_second` | 600 | `kMotion` | 关节插值限速（编译期要过 4 倍余量自检：509 → 600） |
 | `settle_percent` | 1.0 | `kMotion` | `at_target` 容差 |
-| `jog_percent_per_second[4]` | 150/150/200/150 | `kMotion` | 肩/肘（占位）/夹爪/腕 |
+| `jog_percent_per_second[4]` | 150/150/600/400 | `kMotion` | 肩/肘（占位）/夹爪/腕（原 200/150 太钝） |
 | `stick_damping_mm_per_percent` | 0.2 | `kMotion` | 关节兜底阻尼 λ：只影响「顶住后沿边滑」。越小越跟手，奇异区越抖 |
 | `stick_box_tol_mm` | 0.02 | `kMotion` | 矩形当墙的线性化残差容差：舵机一个步进 2.6 mm 的 1%。调 0 会被自己的残差判死、贴边整段不动 |
 
 `kJointLimits` 不手填：由 `percent_of()` 从角度限位在编译期派生。改角度限位即可，别维护第二套百分比。
 
-标定顺序：**量连杆 → 定零点 → 定比例 → 定限位 → 校验模型（推到 (105.2,38.3) 目测偏差 < 5 mm）
+标定顺序：**量连杆 → 定零点 → 定比例 → 定限位 → 校验模型（推到 (221,80) 目测偏差 < 5 mm）
 → 上电不碰手柄看 `neutral_ok=1` → 按 Start 确认回到同一个姿态**。
 
 `arm_config.hpp` 末尾有一整套 `static_assert`：连杆为正、`|L1−L2| > 10`、`zero_at_mid()`、
