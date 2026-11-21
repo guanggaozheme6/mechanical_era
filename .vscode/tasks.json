@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build",
+      "detail": "WSL 侧编译：cmake --build --preset Release",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "Release", "-j8"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "flash (Win OpenOCD)",
+      "detail": "只烧录：ELF 在 WSL，探针插在 Windows，经 ocd.sh → ocd-win.cmd 走",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "/mnt/d/Toolchains/tools/openocd/ocd.sh",
+        "${workspaceFolder}/build/Release/mechanical_era.elf",
+        "stm32f1x"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "build and flash",
+      "detail": "Linux 编译 → Windows 烧录（一条命令走完）",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "-c",
+        "cmake --build --preset Release -j8 && bash /mnt/d/Toolchains/tools/openocd/ocd.sh \"${workspaceFolder}/build/Release/mechanical_era.elf\" stm32f1x"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": []
+    }
+  ]
+}
